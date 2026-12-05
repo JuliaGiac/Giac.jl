@@ -223,4 +223,5 @@ end
     end
 
     include(joinpath(@__DIR__, "test_openmath_format2.jl"))
+    include(joinpath(@__DIR__, "test_openmath_requests.jl"))
 end

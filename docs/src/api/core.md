@@ -566,6 +566,8 @@ Giac.to_giac
 Giac.to_symbolics
 Giac.to_symbolicutils
 Giac.giac_source
+Giac.from_openmath
+Giac.evaluate_request
 ```
 
 ### How numbers are read
