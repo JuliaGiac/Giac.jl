@@ -130,6 +130,51 @@ An entry says that a GIAC node and an OpenMath symbol name the same operation
 with the same arguments; that their domains and branch cuts agree has not been
 checked, and the table's notes record what is known to differ.
 
+## Requests: `Giac.evaluate_request`
+
+A request to GIAC is a `scscp1.procedure_call` around a
+`giac_procedures1` procedure (simplify, expand, factor, solve, evalf,
+series, desolve) or a `prog1.assignment`. `Giac.evaluate_request` runs it
+and answers it as SCSCP does, following giac-openmath's
+[`docs/requests.md`](https://github.com/JuliaGiac/giac-openmath/blob/main/docs/requests.md):
+
+```julia
+PB = "https://juliagiac.github.io/giac-openmath/cd"
+x = OMVariable("x")
+request = OMSymbol("scscp1", "procedure_call")(
+    OMAttribution([OpenMath.OMAttributePair(OMSymbol("giac_procedures1", "premises"; cdbase = PB),
+                                            OMSymbol("relation1", "gt")(x, OMInteger(0)))],
+        OMSymbol("giac_procedures1", "simplify"; cdbase = PB)(
+            OMSymbol("arith1", "root")(OMSymbol("arith1", "power")(x, OMInteger(2)), OMInteger(2)))))
+Giac.evaluate_request(request)
+# OMA(OMS(scscp1#procedure_completed), OMV(x)): √(x²) = x, under x > 0
+```
+
+- **The answer** is `scscp1.procedure_completed(result)` or
+  `scscp1.procedure_terminated(OME(scscp1.error_system_specific, reason))`,
+  never an exception for what the request holds. The `call_id` comes back,
+  and GIAC's messages come back as `scscp1.info_message`. Only an unknown CD
+  name in `enable` throws.
+- **Settings for the call only.** The premises (`giac_procedures1.premises`:
+  relations, `logic1.and`/`or`, `set1.in(x, setname1.R)`) go through
+  [`assuming`](@ref), and `giac_procedures1.complex_mode` through
+  [`with_settings`](@ref). Every variable and setting gets its previous state
+  back afterwards.
+- **Enabling.** `scscp1` and `giac_procedures1` are enabled by the
+  evaluator. `prog1` (assignment, which changes the session) and
+  `giac_math1` need `enable`.
+- **What terminates the call:**
+  - a request the reading rules refuse;
+  - a GIAC error;
+  - a result with no OpenMath form (a list from `solve`, a float with more
+    digits than a double);
+  - `scscp1.option_runtime`: Giac.jl cannot apply a time limit yet, and the
+    option is never ignored.
+- **`series`** answers the part before GIAC's order term.
+
+The tests run giac-openmath's requests corpus, embedded in
+`test/giac_openmath_requests.jl`.
+
 ## Checked against OpenMath.jl's Symbolics phrasebook
 
 The tests write Symbolics expressions to OpenMath with OpenMath.jl's own

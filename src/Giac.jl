@@ -248,6 +248,17 @@ GiacOpenMathExt (load OpenMath.jl).
 function from_openmath end
 
 """
+    Giac.evaluate_request(o::OpenMath.OMNode; enable = ()) -> OpenMath.OMNode
+
+Evaluate a request to GIAC, an OpenMath `scscp1.procedure_call`, and answer it as
+SCSCP does: `scscp1.procedure_completed` with the result, or
+`scscp1.procedure_terminated` with the reason, never an exception. Follows the
+contract of giac-openmath's `docs/requests.md`. Extended by GiacOpenMathExt
+(load OpenMath.jl).
+"""
+function evaluate_request end
+
+"""
     to_mathjson(expr::GiacExpr)
     to_mathjson(m::GiacMatrix)
 

@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SymbolicUtils and MathJSON (`test/test_diagnostics_extensions.jl`): the
   conversion, the computation and the conversion back inside
   `evaluate_with_diagnostics`, the value in the extension's own type.
+- **`Giac.evaluate_request`** (GiacOpenMathExt): a request to GIAC, an
+  OpenMath `scscp1.procedure_call`, answered with `procedure_completed` (the
+  result in OpenMath, the `call_id`, GIAC's messages as `info_message`) or
+  `procedure_terminated` (the reason), as giac-openmath's `docs/requests.md`
+  says. Premises through `assuming`, complex mode through `with_settings`,
+  for the call only. `option_runtime` terminates the call (no time limit
+  yet). `series` answers the part before the order term. Tested on the
+  requests corpus, embedded in `test/giac_openmath_requests.jl` by
+  `test/update_openmath_table.jl`.
 - **GiacOpenMathExt on the giac-openmath table's format 2** (at ece952e).
   Only official Content Dictionaries are used by default, both ways; the
   others are used when listed in `enable` (`to_openmath(g; enable)`,

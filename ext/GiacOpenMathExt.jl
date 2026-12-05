@@ -442,4 +442,143 @@ and says which objects are read.
 Giac.from_openmath(o::Union{OMNode, OMObject}; enable = (), exact = false) =
     giac_eval(Giac.giac_source(o; enable, exact))
 
+# ---------------------------------------------------------------------------------
+# Requests: scscp1.procedure_call, answered with procedure_completed or
+# procedure_terminated (giac-openmath's docs/requests.md)
+# ---------------------------------------------------------------------------------
+
+const _ENVELOPE = TABLE["envelope"]
+const _PROCEDURES = Dict{String, Vector{Any}}()
+for p in TABLE["procedure"]
+    push!(get!(_PROCEDURES, String(p["om"][1]), Any[]), p)
+end
+
+# an answer's attributions: the request's call_id, and GIAC's messages
+function _answer(object, call_id, messages = String[])
+    attrs = OMAttributePair[]
+    call_id === nothing || push!(attrs, OMAttributePair(_symbol("scscp1.call_id"), call_id))
+    isempty(messages) || push!(attrs, OMAttributePair(_symbol(_ENVELOPE["message"]), OMString(join(messages, "\n"))))
+    return isempty(attrs) ? object : OMAttribution(attrs, object)
+end
+_terminated(reason, call_id) = _answer(OMApplication(_symbol(_ENVELOPE["terminated"]),
+    [OMError(_symbol(_ENVELOPE["error"]), [OMString(reason)])]), call_id)
+
+# an exception of the evaluation, as the reason of procedure_terminated
+struct _Terminate <: Exception
+    reason::String
+end
+_stop(reason) = throw(_Terminate(reason))
+
+# the attributions of an object, and the object they are on
+_unwrap(o::OMAttribution) = (o.attributes, o.object)
+_unwrap(o) = (OMAttributePair[], o)
+
+# GIAC's assumptions for the premises: a relation, logic1.and or logic1.or of them,
+# set1.in(x, setname1.R) for x real
+function _premises!(conds, o, c)
+    if o isa OMApplication && _is(o.applicant, "logic1.and")
+        foreach(a -> _premises!(conds, a, c), o.arguments)
+    elseif o isa OMApplication && _is(o.applicant, "set1.in") && length(o.arguments) == 2 &&
+           o.arguments[1] isa OMVariable && _is(o.arguments[2], "setname1.R")
+        push!(conds, giac_eval(_source(o.arguments[1])) => :real)
+    else
+        _check(o, c)
+        push!(conds, giac_eval(_source(_rename(o))))
+    end
+    return conds
+end
+
+function _evaluate(o, en, caller)
+    # scscp1's options, on the procedure_call application
+    call_options, call = _unwrap(o)
+    call_id = nothing
+    for p in call_options
+        k = _key(p.key)
+        if k == "scscp1.call_id"
+            call_id = p.value
+        elseif k == "scscp1.option_runtime"
+            return _terminated("GiacOpenMathExt cannot apply a time limit (scscp1.option_runtime) yet; " *
+                               "the call is not run without it", call_id)
+        elseif k != "scscp1.option_return_object"
+            return _terminated("the option $k of the call is not supported", call_id)
+        end
+    end
+    try
+        call isa OMApplication && call.applicant isa OMSymbol && _key(call.applicant) == CALL &&
+            length(call.arguments) == 1 || _stop("a request is a $CALL with one procedure application as its argument")
+        c = (; enable = en, exact = false)
+        _check(call.applicant, c)
+        # GIAC's settings: semantic attributions on the request
+        settings, request = _unwrap(only(call.arguments))
+        request isa OMApplication && request.applicant isa OMSymbol ||
+            _stop("the argument of $CALL is not the application of a procedure")
+        _check(request.applicant, c, true)
+        foreach(a -> _check(a, c), request.arguments)
+        conds = Any[]
+        complex = (;)
+        for p in settings
+            k = _key(p.key)
+            _check(p.key, c, true)              # GIAC's settings belong to the request, as its head does
+            if k == "giac_procedures1.premises"
+                _premises!(conds, p.value, c)
+            elseif k == "giac_procedures1.complex_mode"
+                v = p.value
+                (v isa OMSymbol && (_is(v, "logic1.true") || _is(v, "logic1.false"))) ||
+                    _stop("complex_mode is logic1.true or logic1.false")
+                complex = (; complex_mode = _is(v, "logic1.true"))
+            else
+                _stop("the option $k of the request is not supported")
+            end
+        end
+        head = _key(request.applicant)
+        renamed = _rename(request)
+        env, entry = nothing, nothing
+        for p in get(_PROCEDURES, head, Any[])
+            e = Dict{String, Any}()
+            if _match_om(p["om"], renamed, e)
+                env, entry = e, p
+                break
+            end
+        end
+        entry === nothing &&
+            _stop("no GIAC form for the request $head with $(length(request.arguments)) argument(s) in $(_where())")
+        src = _write(entry, env)
+        # series: the part before GIAC's order term, which has no OpenMath form
+        head == "giac_procedures1.series" && (src = "convert($src, polynom)")
+        out = evaluate_with_diagnostics() do
+            try
+                Giac.with_settings(; complex...) do
+                    Giac.assuming(conds...) do
+                        giac_eval(src)
+                    end
+                end
+            catch e
+                e isa InterruptException && rethrow()
+                e
+            end
+        end
+        messages = [d.text for d in out.diagnostics]
+        out.value isa Exception && _stop("GIAC error: " * sprint(showerror, out.value))
+        result = try
+            OpenMath.to_openmath(out.value; enable = caller)
+        catch e
+            e isa OpenMathConversionError || rethrow()
+            _stop("no OpenMath form for the result `$(string(out.value))`: $(e.message)")
+        end
+        return _answer(OMApplication(_symbol(_ENVELOPE["completed"]), [result]), call_id, messages)
+    catch e
+        e isa _Terminate && return _terminated(e.reason, call_id)
+        e isa OpenMathConversionError && return _terminated(e.message, call_id)
+        e isa InterruptException && rethrow()
+        return _terminated(sprint(showerror, e), call_id)
+    end
+end
+
+function Giac.evaluate_request(o::Union{OMNode, OMObject}; enable = ())
+    caller = _enabled(enable)               # a CD name the table does not know is the caller's error
+    en = union(caller, Set(["scscp1", "giac_procedures1"]))
+    r = o isa OMObject ? resolve_cdbase(o.object; base = something(o.cdbase, STANDARD_CDBASE)) : resolve_cdbase(o)
+    return _evaluate(r, en, caller)
+end
+
 end # module
